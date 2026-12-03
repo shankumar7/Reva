@@ -12,6 +12,8 @@ secrets/
 keys/
 *.secret
 pairing*
+# ...but not the pairing source code
+!app/src/core/pairing.ts
 # Build / deps
 node_modules/
 dist/
