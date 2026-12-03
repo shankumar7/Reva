@@ -11,6 +11,7 @@ GoogleService-Info.plist
 secrets/
 keys/
 *.secret
+signing-password*
 pairing*
 # ...but not the pairing source code
 !app/src/core/pairing.ts
