@@ -266,7 +266,7 @@ Release builds are signed with a private key kept **outside** this repository.
 
 ## Honest status
 
-- Tested by automated tests (56 on the app, 25 on the server): encryption, pairing rules, delivery, receipts, offline
+- Tested by automated tests (60 on the app, 25 on the server): encryption, pairing rules, delivery, receipts, offline
   queue, reconnect, large pictures through the server, backup file, push wake-up (against a fake Firebase), the WhatsApp
   parser, the database upgrade, the phone crypto against real libsodium, the call logic with fake connections.
 - Tried on real phones by the author: pairing, messaging, themes, the disguise, photos.
