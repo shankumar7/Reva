@@ -72,6 +72,10 @@ export class Store {
       .all(toSlot) as unknown as { id: number; blob: string; ts: number }[];
   }
 
+  isPending(toSlot: number, id: number): boolean {
+    return !!this.db.prepare('SELECT 1 FROM queue WHERE to_slot = ? AND id = ?').get(toSlot, id);
+  }
+
   ack(toSlot: number, ids: number[]) {
     const del = this.db.prepare('DELETE FROM queue WHERE to_slot = ? AND id = ?');
     for (const id of ids) del.run(toSlot, id);

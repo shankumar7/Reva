@@ -28,7 +28,9 @@ export const nativeRtc: RtcDeps = {
   createPc(servers, mic): PcLike {
     const { RTCPeerConnection, RTCSessionDescription, RTCIceCandidate } = rtc();
     const pc = new RTCPeerConnection({
-      iceServers: servers.length ? servers : [{ urls: ['stun:stun.l.google.com:19302'] }], // no relay set up: Google's public helper finds addresses only
+      // our relay first; Google's public helper as well, so the phones still find their outside addresses if the relay
+      // cannot be reached (its ports closed in the cloud firewall, for example)
+      iceServers: [...servers, { urls: ['stun:stun.l.google.com:19302'] }],
       bundlePolicy: 'max-bundle',
     });
     const stream = (mic as any).stream;

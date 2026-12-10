@@ -22,6 +22,8 @@ export interface Options {
   turnHost?: string; // address of the call relay (coturn), optional
   turnSecret?: string; // shared with coturn; makes the short-lived logins
   maxMsgBytes?: number;
+  heartbeatMs?: number; // how often a silent connection is checked (default 25 s)
+  wakeAfterMs?: number; // a message the partner's phone has not confirmed by then sends a wake-up (default 8 s)
 }
 
 interface Conn {
@@ -32,6 +34,7 @@ interface Conn {
   ip: string;
   tokens: number; // rate limit bucket
   last: number;
+  alive: boolean; // answered the last heartbeat
 }
 
 const RATE_PER_SEC = 20;
@@ -88,6 +91,18 @@ export async function createServer(opts: Options) {
     if (peer) send(peer.ws, { t: 'peer', online: !!online(slot), signPk: store.devices().find((d) => d.slot === slot)?.signPk ?? null });
   }
 
+  // A message handed to a connection the partner's phone no longer answers on (Android put the app to sleep and the
+  // network dropped it without a word) would wait unseen. If it is not confirmed in a few seconds, wake the phone.
+  const wakeTimers = new Set<ReturnType<typeof setTimeout>>();
+  function wakeIfUnconfirmed(slot: number, id: number, urgent: boolean) {
+    const tm = setTimeout(() => {
+      wakeTimers.delete(tm);
+      if (store.isPending(slot, id)) wake(slot, urgent);
+    }, urgent ? Math.min(3000, opts.wakeAfterMs ?? 3000) : opts.wakeAfterMs ?? 8000);
+    tm.unref?.();
+    wakeTimers.add(tm);
+  }
+
   // ---- HTTP: health, plus authenticated update files ----
   const updatesDir = opts.updatesDir;
   const httpServer = http.createServer((req, res) => {
@@ -138,13 +153,15 @@ export async function createServer(opts: Options) {
       return;
     }
     const cn: Conn = {
-      ws, ip, slot: null, signPk: null, last: Date.now(), tokens: BURST,
+      ws, ip, slot: null, signPk: null, last: Date.now(), tokens: BURST, alive: true,
       nonce: c.b64(sodium.randombytes_buf(24)),
     };
     conns.add(cn);
     send(ws, { t: 'hello', nonce: cn.nonce, registrationOpen: store.registrationOpen() });
 
+    ws.on('pong', () => { cn.alive = true; });
     ws.on('message', (raw) => {
+      cn.alive = true;
       // rate limit
       const now = Date.now();
       cn.tokens = Math.min(BURST, cn.tokens + ((now - cn.last) / 1000) * RATE_PER_SEC);
@@ -210,8 +227,10 @@ export async function createServer(opts: Options) {
         const id = store.enqueue(to, m.blob);
         send(ws, { t: 'sent', cid: m.cid, id });
         const peer = online(to);
-        if (peer) send(peer.ws, { t: 'msg', id, blob: m.blob, ts: Date.now() });
-        else wake(to, m.urgent === true);
+        if (peer) {
+          send(peer.ws, { t: 'msg', id, blob: m.blob, ts: Date.now() });
+          wakeIfUnconfirmed(to, id, m.urgent === true);
+        } else wake(to, m.urgent === true);
         return;
       }
 
@@ -246,6 +265,17 @@ export async function createServer(opts: Options) {
     ws.on('error', () => ws.terminate());
   });
 
+  // Heartbeat: a phone that went quiet without closing (sleep, lost signal) is dropped, so its partner sees it as
+  // offline and new messages wake it with a notification instead of going into a dead connection.
+  const beat = setInterval(() => {
+    for (const x of conns) {
+      if (!x.alive) { x.ws.terminate(); continue; }
+      x.alive = false;
+      try { x.ws.ping(); } catch { /* closing */ }
+    }
+  }, opts.heartbeatMs ?? 25_000);
+  beat.unref();
+
   const pruneTimer = setInterval(() => store.prune(), 6 * 3600_000);
   pruneTimer.unref();
 
@@ -273,6 +303,8 @@ export async function createServer(opts: Options) {
     store,
     async close() {
       clearInterval(pruneTimer);
+      clearInterval(beat);
+      for (const tm of wakeTimers) clearTimeout(tm);
       if (backupTimer) clearInterval(backupTimer);
       for (const x of conns) x.ws.terminate();
       await new Promise((r) => wss.close(() => r(null)));

@@ -53,12 +53,14 @@ function Inner() {
   const t = useTheme();
   const screen = q.get('screen') ?? 'chat';
   React.useEffect(() => {
+    // the preview has no database: search the sample messages instead
+    (session as any).search = async (text: string) => { const w = text.trim().toLowerCase(); return w ? SAMPLE.filter((m) => m.text.toLowerCase().includes(w)) : []; };
     session.seedForPreview({ messages: q.get('empty') ? [] : q.get('screen') === 'photos' ? [...PHOTOS, ...SAMPLE] : SAMPLE, albums: q.get('screen') === 'photos' ? [{ name: 'Trips', ids: ['p0', 'p2', 'p4'] }, { name: 'Us', ids: ['p1', 'p3'] }, { name: 'Food', ids: ['p5'] }] : [], pending: q.get('empty') ? 0 : 1, peerTyping: q.get('typing') === '1', notes: [{ id: 'n1', title: 'Shopping', body: 'Milk, bread, flowers', ts: now }, { id: 'n2', title: 'Trip ideas', body: 'Hampi, Gokarna, Coorg', ts: now - 86400000 }] });
   }, [q]);
   const noop = () => {};
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
-      {screen === 'chat' && <Chat nickname="Asha" ttlSeconds={q.get('ttl') ? 86400 : 0} since={q.get('since') ?? ''} initialSheet={q.get('sheet') === 'stickers' ? 'stickers' : undefined} onSettings={noop} onNotes={noop} onStarred={noop} onImport={noop} onDays={noop} onPhotos={noop} />}
+      {screen === 'chat' && <Chat nickname={q.get("name") ?? "Asha"} onRename={noop} ttlSeconds={q.get('ttl') ? 86400 : 0} since={q.get('since') ?? ''} initialSheet={q.get('sheet') === 'stickers' ? 'stickers' : undefined} onSettings={noop} onNotes={noop} onStarred={noop} onImport={noop} onDays={noop} onPhotos={noop} />}
       {screen === 'settings' && <SettingsScreen settings={{ ...defaultSettings, theme: q.get('theme') ?? 'auto' }} onChange={noop} onBack={noop} onLock={noop} onPanic={noop} />}
       {screen === 'themes' && <ThemeGallery theme={q.get('theme') ?? 'auto'} accent={q.get('accent') ?? ''} onTheme={noop} onAccent={noop} onBack={noop} />}
       {screen === 'calc' && <Calculator tryUnlock={async () => false} initialSci={q.get('sci') === '1'} initialExpr={q.get('expr') ?? ''} />}

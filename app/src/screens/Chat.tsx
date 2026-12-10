@@ -26,7 +26,7 @@ import { ImageViewer } from './ImageViewer';
 import { AlbumSheet } from './Albums';
 import { PACKS, stickerById, stickerIndex } from '../core/stickers';
 import { mix } from '../colors';
-import { daysTogether } from '../core/days';
+import { PartnerSheet } from './PartnerSheet';
 
 const REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
 const useChat = () => useSyncExternalStore(session.subscribe, session.getState);
@@ -56,8 +56,8 @@ function buildItems(messages: Msg[]): Item[] {
   return out;
 }
 
-export function Chat({ nickname, ttlSeconds, since, onSettings, onNotes, onStarred, onImport, onDays, onPhotos, initialSheet }: {
-  nickname: string; ttlSeconds: number; since?: string; onSettings: () => void; onNotes: () => void; onStarred: () => void; onImport: () => void; onDays: () => void; onPhotos: () => void; initialSheet?: 'stickers';
+export function Chat({ nickname, ttlSeconds, since, onRename, onSettings, onNotes, onStarred, onImport, onDays, onPhotos, initialSheet }: {
+  nickname: string; ttlSeconds: number; since?: string; onRename: (name: string) => void; onSettings: () => void; onNotes: () => void; onStarred: () => void; onImport: () => void; onDays: () => void; onPhotos: () => void; initialSheet?: 'stickers';
 }) {
   const t = useTheme();
   const ins = useSafeAreaInsets();
@@ -70,13 +70,15 @@ export function Chat({ nickname, ttlSeconds, since, onSettings, onNotes, onStarr
   const [menu, setMenu] = useState<Msg | null>(null);
   const [searching, setSearching] = useState(false);
   const [q, setQ] = useState('');
-  const [found, setFound] = useState<Msg[]>([]);
+  const [found, setFound] = useState<Msg[]>([]); // newest first
+  const [match, setMatch] = useState(0); // which of the matches is shown
   const [attach, setAttach] = useState(false);
   const [once, setOnce] = useState(false);
   const [sending, setSending] = useState(false);
   const [err, setErr] = useState('');
   const [viewer, setViewer] = useState<Msg | null>(null);
   const [more, setMore] = useState(false);
+  const [partner, setPartner] = useState(false);
   const [stickers, setStickers] = useState(initialSheet === 'stickers');
   const [albumFor, setAlbumFor] = useState<string | null>(null);
   const recorder = useAudioRecorder(RecordingPresets.LOW_QUALITY);
@@ -96,8 +98,19 @@ export function Chat({ nickname, ttlSeconds, since, onSettings, onNotes, onStarr
     if (chat.messages.some((m) => !m.mine && !m.seen)) void session.markRead();
   }, [chat.messages]);
   useEffect(() => {
-    if (searching) void session.search(q).then(setFound);
-  }, [q, searching, chat.messages]);
+    // a moment after typing stops: find the matches and go to the newest one
+    if (!searching) return;
+    const tm = setTimeout(() => {
+      void session.search(q).then((r) => { setFound([...r].sort((a, b) => b.ts - a.ts)); setMatch(0); });
+    }, 250);
+    return () => clearTimeout(tm);
+  }, [q, searching]);
+  useEffect(() => {
+    const m = searching ? found[match] : undefined;
+    if (m) jumpTo(m.id, true);
+    else if (!searching) setFlash(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [found, match, searching]);
   useEffect(() => {
     // hide disappearing messages right when their time is up
     const iv = setInterval(() => tickNow((n) => n + 1), 15_000);
@@ -105,15 +118,16 @@ export function Chat({ nickname, ttlSeconds, since, onSettings, onNotes, onStarr
   }, []);
 
   // back button: close search, then cancel a reply or an edit
-  useBackHandler(searching, () => { setSearching(false); setQ(''); }, 1);
+  const closeSearch = () => { setSearching(false); setQ(''); setFound([]); setFlash(null); };
+  useBackHandler(searching, closeSearch, 1);
   useBackHandler(!!(replyTo || editing), () => { if (editing) setText(''); setReplyTo(null); setEditing(null); }, 2);
 
   const byId = useMemo(() => new Map(chat.messages.map((m) => [m.id, m])), [chat.messages]);
-  const searchMode = searching && q.trim().length > 0;
+  // search keeps the whole chat on screen and steps through the matches inside it
   const data: Item[] = useMemo(
-    () => (searchMode ? found.map((m) => ({ t: 'msg' as const, id: m.id, m, first: true, last: true })) : buildItems(chat.messages).reverse()),
+    () => buildItems(chat.messages).reverse(),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [chat.messages, searchMode, found, clock],
+    [chat.messages, clock],
   );
   const pinned = useMemo(() => [...chat.messages].reverse().find((m) => m.pinned && !m.deleted), [chat.messages]);
 
@@ -168,12 +182,15 @@ export function Chat({ nickname, ttlSeconds, since, onSettings, onNotes, onStarr
   }
 
   /** Scroll to a message (tapping a quote) and light it up for a moment. */
-  function jumpTo(id: string) {
+  /** stay: keep it lit (the current search match) instead of a short flash. */
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  function jumpTo(id: string, stay = false) {
     const i = data.findIndex((it) => it.t === 'msg' && it.id === id);
     if (i < 0) return;
     listRef.current?.scrollToIndex({ index: i, animated: true, viewPosition: 0.5 });
     setFlash(id);
-    setTimeout(() => setFlash(null), 1400);
+    if (flashTimer.current) clearTimeout(flashTimer.current);
+    flashTimer.current = stay ? null : setTimeout(() => setFlash(null), 1400);
   }
 
   function send() {
@@ -211,42 +228,57 @@ export function Chat({ nickname, ttlSeconds, since, onSettings, onNotes, onStarr
   const connected = chat.status === 'online';
   const status = chat.peerTyping ? '' : !connected ? (chat.status === 'connecting' ? 'connecting…' : 'offline') : chat.peerOnline ? 'online' : 'last seen recently';
   const initial = (nickname.trim()[0] ?? 'U').toUpperCase();
+  const statusColor = chat.peerOnline && connected ? t.good : t.textDim;
 
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: t.bg }}>
       <Backdrop />
       <View style={{ paddingTop: ins.top + 8, paddingHorizontal: 18, paddingBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <View>
-          <Clay radius={24} color={t.accent} style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}>
-            <Text style={{ color: t.onAccent, fontFamily: fonts.display, fontSize: 24 }}>{initial}</Text>
-          </Clay>
-          <View style={{ position: 'absolute', right: -1, bottom: -1, width: 14, height: 14, borderRadius: 7, backgroundColor: chat.peerOnline && connected ? t.good : t.textDim, borderWidth: 2.5, borderColor: t.bg }} />
-        </View>
-        <View style={{ flex: 1 }}>
-          <H1 style={{ fontSize: 30, lineHeight: 34 }}>{nickname}</H1>
-          {chat.peerTyping ? <TypingDots /> : (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Label style={{ color: chat.peerOnline && connected ? t.good : t.textDim }}>{status}</Label>
-              {ttlSeconds > 0 && <Icon name="timer" size={12} color={t.textDim} />}
-              {daysTogether(since ?? '') > 0 && (
-                <Pressable onPress={onDays} hitSlop={8} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                  <Icon name="heart" size={11} color={t.accent} />
-                  <Label style={{ color: t.accent }}>Day {daysTogether(since ?? '').toLocaleString()}</Label>
-                </Pressable>
-              )}
-            </View>
-          )}
-        </View>
+        {/* her picture and name open her panel */}
+        <Pressable onPress={() => setPartner(true)} accessibilityLabel={`About ${nickname}`} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <View>
+            <Clay radius={24} color={t.accent} style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}>
+              <Text style={{ color: t.onAccent, fontFamily: fonts.display, fontSize: 24 }}>{initial}</Text>
+            </Clay>
+            <View style={{ position: 'absolute', right: -1, bottom: -1, width: 14, height: 14, borderRadius: 7, backgroundColor: statusColor, borderWidth: 2.5, borderColor: t.bg }} />
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <H1 style={{ fontSize: 30, lineHeight: 34 }}><Text numberOfLines={1}>{nickname}</Text></H1>
+            {chat.peerTyping ? <TypingDots /> : (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Label style={{ color: statusColor, flexShrink: 1 }}><Text numberOfLines={1}>{status}</Text></Label>
+                {ttlSeconds > 0 && <Icon name="timer" size={12} color={t.textDim} />}
+              </View>
+            )}
+          </View>
+        </Pressable>
         <IconBtn icon="phone" label="Call" onPress={() => void session.call.start()} />
-        <IconBtn icon="heart" label="Thinking of you" onPress={() => { session.thinkingOfYou(); Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {}); }} />
         <IconBtn icon="more" label="More" onPress={() => setMore(true)} />
       </View>
 
       {searching && (
         <Animated.View entering={FadeInDown.duration(180)} style={{ paddingHorizontal: 18, paddingBottom: 8 }}>
-          <Clay radius={18} style={{ paddingHorizontal: 16 }}>
-            <TextInput autoFocus value={q} onChangeText={setQ} placeholder="Search messages" placeholderTextColor={t.textDim}
-              style={{ paddingVertical: 12, color: t.text, fontFamily: fonts.body, fontSize: 16 }} />
+          <Clay radius={18} style={{ paddingLeft: 16, paddingRight: 6, flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+            <TextInput autoFocus value={q} onChangeText={setQ} placeholder="Search messages" placeholderTextColor={t.textDim} returnKeyType="search"
+              onSubmitEditing={() => { if (found.length > 1) setMatch((n) => (n + 1) % found.length); }}
+              style={{ flex: 1, minWidth: 0, width: 0, paddingVertical: 12, color: t.text, fontFamily: fonts.body, fontSize: 16 }} />
+            {q.trim().length > 0 && (
+              <Text style={{ color: t.textDim, fontFamily: fonts.medium, fontSize: 12, marginRight: 4 }}>
+                {found.length ? `${match + 1} of ${found.length}` : 'No matches'}
+              </Text>
+            )}
+            {/* up = older match, down = newer match */}
+            <Pressable disabled={match >= found.length - 1} onPress={() => setMatch((n) => n + 1)} hitSlop={6} accessibilityLabel="Older match"
+              style={{ width: 36, height: 40, alignItems: 'center', justifyContent: 'center', opacity: match >= found.length - 1 ? 0.3 : 1, transform: [{ rotate: '180deg' }] }}>
+              <Icon name="down" size={20} color={t.text} />
+            </Pressable>
+            <Pressable disabled={match <= 0} onPress={() => setMatch((n) => n - 1)} hitSlop={6} accessibilityLabel="Newer match"
+              style={{ width: 36, height: 40, alignItems: 'center', justifyContent: 'center', opacity: match <= 0 ? 0.3 : 1 }}>
+              <Icon name="down" size={20} color={t.text} />
+            </Pressable>
+            <Pressable onPress={closeSearch} hitSlop={6} accessibilityLabel="Close search" style={{ width: 36, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="x" size={18} color={t.textDim} />
+            </Pressable>
           </Clay>
         </Animated.View>
       )}
@@ -279,21 +311,26 @@ export function Chat({ nickname, ttlSeconds, since, onSettings, onNotes, onStarr
         </Animated.View>
       )}
 
+      {/* the list, with the jump-down button sitting just above the message box */}
+      <View style={{ flex: 1 }}>
       {data.length === 0 && !searching ? (
         <EmptyState nickname={nickname} onPick={(s) => { if (chat.ready) void session.sendText(s); else setErr('Still starting up. Try again in a moment.'); }} />
       ) : (
         <FlatList
           ref={listRef}
           data={data}
-          inverted={!searchMode}
+          inverted
           keyExtractor={(i) => i.id}
           contentContainerStyle={{ paddingHorizontal: 14, paddingVertical: 10 }}
           keyboardShouldPersistTaps="handled"
           onScroll={(e) => setShowJump(e.nativeEvent.contentOffset.y > 420)}
           scrollEventThrottle={80}
-          onScrollToIndexFailed={(info) => { listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: true }); }}
-          ListHeaderComponent={!searchMode && chat.peerTyping ? <TypingBubble /> : undefined}
-          ListEmptyComponent={<Body dim style={{ textAlign: 'center', marginTop: 40 }}>Nothing found</Body>}
+          onScrollToIndexFailed={(info) => {
+            // far away and not drawn yet: get close first, then land on it once it has been drawn
+            listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
+            setTimeout(() => listRef.current?.scrollToIndex({ index: info.index, animated: true, viewPosition: 0.5 }), 120);
+          }}
+          ListHeaderComponent={chat.peerTyping ? <TypingBubble /> : undefined}
           renderItem={({ item }) =>
             item.t === 'day' ? (
               <View style={{ alignItems: 'center', marginVertical: 10 }}>
@@ -307,13 +344,14 @@ export function Chat({ nickname, ttlSeconds, since, onSettings, onNotes, onStarr
         />
       )}
 
-      {showJump && !searchMode && (
-        <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(120)} style={{ position: 'absolute', right: 18, bottom: bottomPad + 140 }}>
+      {showJump && (
+        <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(120)} style={{ position: 'absolute', right: 18, bottom: 12 }}>
           <ClayPress onPress={() => listRef.current?.scrollToOffset({ offset: 0, animated: true })} radius={20} style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }} label="Jump to the latest message">
             <Icon name="down" size={20} color={t.accent} />
           </ClayPress>
         </Animated.View>
       )}
+      </View>
 
       {err ? <Text style={{ color: t.danger, fontFamily: fonts.medium, marginHorizontal: 18, marginBottom: 6 }}>{err}</Text> : null}
       {(replyTo || editing) && (
@@ -374,7 +412,6 @@ export function Chat({ nickname, ttlSeconds, since, onSettings, onNotes, onStarr
         { icon: 'search', label: 'Search messages', run: () => { setSearching(true); setQ(''); } },
         { icon: 'heart', label: 'Our days together', run: onDays },
         { icon: 'image', label: 'Photos and albums', run: onPhotos },
-        { icon: 'star', label: 'Starred messages', run: onStarred },
         { icon: 'note', label: 'Shared notes', run: onNotes },
         { icon: 'upload', label: 'Import a WhatsApp chat', run: onImport },
         { icon: 'settings', label: 'Settings', run: onSettings },
@@ -387,6 +424,9 @@ export function Chat({ nickname, ttlSeconds, since, onSettings, onNotes, onStarr
         onEdit={(m) => { setEditing(m); setReplyTo(null); setText(m.text); }}
         onAlbum={(id) => setAlbumFor(id)} />
       <ImageViewer id={viewer?.id ?? null} once={!!viewer?.once} mine={!!viewer?.mine} onClose={() => setViewer(null)} />
+      <PartnerSheet open={partner} onClose={() => setPartner(false)} nickname={nickname} status={status || 'typing…'} statusColor={statusColor} since={since}
+        messages={chat.messages} onRename={onRename} onHeart={() => session.thinkingOfYou()} onJump={(id) => setTimeout(() => jumpTo(id), 250)}
+        onAllStarred={onStarred} onDays={onDays} />
       <Hearts at={chat.hiAt} />
     </KeyboardAvoidingView>
   );

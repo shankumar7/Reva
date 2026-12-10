@@ -90,7 +90,7 @@ class Session {
     send: (env, persistent) => {
       if (persistent && env.k === 'call' && env.op === 'offer') this.client?.sendUrgent(env);
       else if (persistent) this.client?.send(env, 'c' + this.newId());
-      else this.client?.sendEphemeral(env);
+      else this.client?.sendEphemeral(env, env.k === 'call');
     },
   });
   private callLogger = this.call.endedListeners.add((e) => {

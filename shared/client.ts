@@ -293,9 +293,11 @@ export class RevaClient {
     return true;
   }
 
-  /** Typing indicators: only delivered if the other phone is online right now. Never queued. */
-  sendEphemeral(env: Envelope) {
-    if (!this.ready || !this.peer || !this.peerOnline) return;
+  /** Typing indicators: only delivered if the other phone is online right now. Never queued.
+   *  always: send even if this phone thinks the partner is offline (call set-up, where that belief may be a moment
+   *  out of date and a lost address means the call never connects); the server drops it if nobody is there. */
+  sendEphemeral(env: Envelope, always = false) {
+    if (!this.ready || !this.peer || (!this.peerOnline && !always)) return;
     const blob = this.o.crypto.seal(this.o.identity, this.peer, env);
     this.raw({ t: 'send', cid: 'e' + Math.random().toString(36).slice(2), blob, ephemeral: true });
   }
