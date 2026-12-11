@@ -20,3 +20,20 @@ export async function getPushToken(): Promise<PushResult> {
     return { ok: false, reason: 'unavailable', detail: e instanceof Error ? e.message : String(e) };
   }
 }
+
+const NOTICE: Record<string, { title: string; body: string }> = {
+  calculator: { title: 'Calculator', body: 'Tap to open' },
+  notes: { title: 'Notes', body: 'Reminder' },
+  chat: { title: 'Chat', body: 'New message' },
+};
+
+/** The same plain notice the server used to send ("Calculator: Tap to open"): never a name or any text from the chat. */
+export async function showWakeNotice(kind: string) {
+  const n = NOTICE[kind] ?? NOTICE.calculator;
+  try {
+    await Notifications.setNotificationChannelAsync('general', { name: 'General', importance: Notifications.AndroidImportance.DEFAULT });
+    await Notifications.scheduleNotificationAsync({ identifier: 'wake', content: { title: n.title, body: n.body }, trigger: null });
+  } catch {
+    /* notifications switched off */
+  }
+}

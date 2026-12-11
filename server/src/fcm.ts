@@ -46,17 +46,18 @@ export class Fcm {
   /** Returns 'ok', 'gone' (token no longer valid, forget it) or 'error'. */
   async send(token: string, kind: string): Promise<'ok' | 'gone' | 'error'> {
     try {
-      const t = TEXT[kind] ?? TEXT.calculator;
+      // "chat:bg": the app wakes up silently, collects its messages (so the sender sees two ticks) and then shows
+      // the notification itself. Calls ("alarm") always use a visible notification, so they ring even if that fails.
+      const silent = kind.endsWith(':bg');
+      const base = silent ? kind.slice(0, -3) : kind;
+      const t = TEXT[base] ?? TEXT.calculator;
+      const message = silent
+        ? { token, data: { wake: '1', kind: base }, android: { priority: 'HIGH', ttl: '3600s' } }
+        : { token, notification: { title: t.title, body: t.body }, android: { priority: 'HIGH', notification: { channel_id: 'general' } } };
       const r = await this.fetchImpl(this.urls.send(this.sa.project_id), {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + (await this.accessToken()), 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: {
-            token,
-            notification: { title: t.title, body: t.body },
-            android: { priority: 'HIGH', notification: { channel_id: 'general' } },
-          },
-        }),
+        body: JSON.stringify({ message }),
       });
       if (r.ok) return 'ok';
       if (r.status === 404 || r.status === 400) return 'gone';

@@ -101,3 +101,31 @@ test('sleep: a phone that confirms in time is not woken', async () => {
   await srv.close();
   g.close();
 });
+
+test('silent wake-up: a new app gets a data-only wake-up it can act on; a call still rings visibly', async () => {
+  const g = await fakeGoogle();
+  const { srv, A, B } = await pair({ fcm: g.fcm }, g.dir);
+  A.connect(); B.connect();
+  await until(() => A.status === 'online' && B.status === 'online');
+  B.setPush('s'.repeat(40), 'calculator', true);
+  await wait(100);
+  B.disconnect();
+  await until(() => !A.peerOnline);
+  A.send({ k: 'msg', id: '1', ts: 1, text: 'secret words' }, 'c1');
+  await until(() => g.sends.length === 1);
+  const silent = JSON.parse(g.sends[0]).message;
+  assert.equal(silent.notification, undefined, 'nothing shown by the system: the app shows it after collecting');
+  assert.deepEqual(silent.data, { wake: '1', kind: 'calculator' });
+  assert.ok(!g.sends[0].includes('secret'));
+  // a second message 4 s later is not held back by the 20 s gap of visible notifications
+  await wait(3100);
+  A.send({ k: 'msg', id: '2', ts: 2, text: 'again' }, 'c2');
+  await until(() => g.sends.length === 2);
+  assert.ok(A.sendUrgent({ k: 'call', op: 'offer', cid: 'x', ts: Date.now(), sdp: 'v=0' }));
+  await until(() => g.sends.length === 3);
+  const call = JSON.parse(g.sends[2]).message;
+  assert.equal(call.notification.title, 'Alarm');
+  A.disconnect();
+  await srv.close();
+  g.close();
+});

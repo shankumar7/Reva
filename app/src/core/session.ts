@@ -7,7 +7,8 @@ import { getCrypto, rawSodium } from './sodium';
 import { Vault } from './storage';
 import { Albums, Messages, SharedNotes, openDb, wipeDb, type Msg, type SharedNote } from './db';
 import * as Images from './images';
-import { getPushToken } from './push';
+import { getPushToken, showWakeNotice } from './push';
+import { AppState } from 'react-native';
 import { CallEngine, callSummary } from './call';
 import { nativeRtc } from './rtcNative';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -192,7 +193,11 @@ class Session {
 
   /** Incoming messages are handled one at a time, in order, so an edit can never overtake the message it edits. */
   private rx: Promise<void> = Promise.resolve();
+  private received = 0; // messages that arrived (for the background check)
+  private lastRx = 0;
   private receive(env: Envelope): Promise<void> {
+    if (['msg', 'img', 'aud', 'stk'].includes(env.k)) this.received += 1;
+    this.lastRx = Date.now();
     const run = this.rx.then(() => this.onEnvelope(env));
     this.rx = run.catch(() => {}); // one failure must not block the ones after it
     return run;
@@ -455,11 +460,42 @@ class Session {
   async enablePush(kind: 'calculator' | 'notes' | 'chat') {
     const r = await getPushToken();
     if (r.ok) {
-      this.client?.setPush(r.token, kind);
+      this.client?.setPush(r.token, kind, true); // true: wake this app silently so it collects messages itself
       this.set({ push: 'on' });
     } else {
       this.set({ push: r.reason });
     }
+  }
+
+  /**
+   * Woken by a silent push while the app is closed or in the background: connect, collect the waiting messages
+   * (which tells the sender "delivered"), then show the plain notification. Takes at most about 25 seconds.
+   */
+  private syncing: Promise<void> | null = null;
+  backgroundSync(kind: string): Promise<void> {
+    if (!this.syncing) this.syncing = this.doBackgroundSync(kind).finally(() => { this.syncing = null; });
+    return this.syncing;
+  }
+  private async doBackgroundSync(kind: string) {
+    const wasRunning = !!this.client;
+    const before = this.received;
+    if (wasRunning) this.client!.reconnectNow();
+    else if (!(await this.start().catch(() => false))) {
+      await showWakeNotice(kind); // could not start (no pairing yet): at least say something arrived
+      return;
+    }
+    const t0 = Date.now();
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    // connected, then quiet for 2.5 s with nothing left to send (the "delivered" receipts), or 25 s at most
+    while (Date.now() - t0 < 25_000) {
+      await wait(250);
+      const st = this.state.status;
+      if (st === 'online' && Date.now() - Math.max(this.lastRx, t0) > 2500 && (this.client?.pending ?? 0) === 0) break;
+    }
+    const foreground = AppState.currentState === 'active';
+    if (this.received > before && !foreground) await showWakeNotice(kind);
+    // started only for this: close again, unless the app was opened meanwhile
+    if (!wasRunning && !foreground && !this.call.busy) this.stop();
   }
 
   /** Stop notifications for this phone (the server forgets its address). */

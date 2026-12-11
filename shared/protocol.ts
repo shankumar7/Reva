@@ -5,7 +5,7 @@ export type ClientMsg =
   | { t: 'auth'; signPk: string; sig: string }
   | { t: 'send'; cid: string; blob: string; ephemeral?: boolean; urgent?: boolean } // urgent: wake the other phone now (a call)
   | { t: 'ack'; ids: number[] }
-  | { t: 'push'; token: string; kind?: 'calculator' | 'notes' | 'chat' } // phone's notification address (no content ever goes through it)
+  | { t: 'push'; token: string; kind?: 'calculator' | 'notes' | 'chat'; bg?: boolean } // phone's notification address (no content ever goes through it). bg: the app collects messages itself when woken, so send a silent wake-up
   | { t: 'ice' } // ask for relay (TURN) addresses for a call
   | { t: 'ping' };
 

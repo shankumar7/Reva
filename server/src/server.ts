@@ -78,7 +78,10 @@ export async function createServer(opts: Options) {
     if (!opts.fcm) return;
     const p = store.getPush(slot);
     if (!p) return;
-    if (!urgent && Date.now() - (lastPush.get(slot) ?? 0) < 20_000) return;
+    // a visible notification at most every 20 s; a silent wake-up (the app collects and confirms by itself) every 3 s,
+    // so a message sent just after the phone went back to sleep still gets collected
+    const gap = p.kind.endsWith(':bg') ? 3_000 : 20_000;
+    if (!urgent && Date.now() - (lastPush.get(slot) ?? 0) < gap) return;
     lastPush.set(slot, Date.now());
     void opts.fcm.send(p.token, urgent ? 'alarm' : p.kind).then((r) => {
       if (r === 'gone') store.setPush(slot, null, null);
@@ -247,7 +250,8 @@ export async function createServer(opts: Options) {
         if (m.token === '') {
           store.setPush(cn.slot, null, null); // the phone was wiped or switched notifications off: stop waking it
         } else if (typeof m.token === 'string' && m.token.length > 20 && m.token.length < 400) {
-          store.setPush(cn.slot, m.token, m.kind === 'notes' ? 'notes' : m.kind === 'chat' ? 'chat' : 'calculator');
+          const kind = m.kind === 'notes' ? 'notes' : m.kind === 'chat' ? 'chat' : 'calculator';
+          store.setPush(cn.slot, m.token, m.bg === true ? kind + ':bg' : kind); // ':bg': this app collects messages itself when woken
         }
         return;
       }

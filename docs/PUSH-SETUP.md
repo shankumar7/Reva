@@ -32,6 +32,9 @@ Build the app with your `google-services.json` in `app/` (see the README) and in
 Open the chat once on each phone and allow notifications when Android asks.
 
 ## Notes
+- From version 0.7.2 the server sends a silent wake-up instead of a notification. The app starts in the background,
+  collects the waiting messages (so the sender sees two ticks), and then shows the same plain notification itself.
+  Calls still use a normal notification, so they always ring. Open the chat once after updating to switch this on.
 - Some phones (Xiaomi, Oppo, Vivo, Samsung) stop background apps to save battery. If notifications
   arrive late, open Android Settings, Apps, this app, Battery, and choose **No restrictions**.
 - If the app is open, nothing pops up (you are already looking at the chat).
