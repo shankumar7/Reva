@@ -184,10 +184,12 @@ export function Chat({ nickname, ttlSeconds, since, onRename, onSettings, onNote
   /** Scroll to a message (tapping a quote) and light it up for a moment. */
   /** stay: keep it lit (the current search match) instead of a short flash. */
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const jumpTries = useRef(0);
   function jumpTo(id: string, stay = false) {
     const i = data.findIndex((it) => it.t === 'msg' && it.id === id);
     if (i < 0) return;
-    listRef.current?.scrollToIndex({ index: i, animated: true, viewPosition: 0.5 });
+    jumpTries.current = 0;
+    listRef.current?.scrollToIndex({ index: i, animated: false, viewPosition: 0.5 });
     setFlash(id);
     if (flashTimer.current) clearTimeout(flashTimer.current);
     flashTimer.current = stay ? null : setTimeout(() => setFlash(null), 1400);
@@ -224,6 +226,21 @@ export function Chat({ nickname, ttlSeconds, since, onRename, onSettings, onNote
       setSending(false);
     }
   }
+
+  // the same functions on every render, so a message bubble only redraws when that message changes
+  const latest = useRef({ startReply, setMenu, setViewer, jumpTo });
+  latest.current = { startReply, setMenu, setViewer, jumpTo };
+  const actions = useMemo<BubbleActions>(() => ({
+    reply: (m) => latest.current.startReply(m),
+    menu: (m) => latest.current.setMenu(m),
+    open: (m) => latest.current.setViewer(m),
+    quote: (id) => latest.current.jumpTo(id),
+  }), []);
+  const renderItem = React.useCallback(({ item }: { item: Item }) =>
+    item.t === 'day' ? <DayChip label={item.label} /> : (
+      <BubbleRow m={item.m} first={item.first} last={item.last} flash={flash === item.id}
+        quoted={item.m.replyTo ? byId.get(item.m.replyTo) : undefined} actions={actions} />
+    ), [flash, byId, actions]);
 
   const connected = chat.status === 'online';
   const status = chat.peerTyping ? '' : !connected ? (chat.status === 'connecting' ? 'connecting…' : 'offline') : chat.peerOnline ? 'online' : 'last seen recently';
@@ -326,21 +343,19 @@ export function Chat({ nickname, ttlSeconds, since, onRename, onSettings, onNote
           onScroll={(e) => setShowJump(e.nativeEvent.contentOffset.y > 420)}
           scrollEventThrottle={80}
           onScrollToIndexFailed={(info) => {
-            // far away and not drawn yet: get close first, then land on it once it has been drawn
+            // far away and not drawn yet: jump close at once, then land on it as soon as it has been drawn (no animation)
             listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
-            setTimeout(() => listRef.current?.scrollToIndex({ index: info.index, animated: true, viewPosition: 0.5 }), 120);
+            if (jumpTries.current++ < 6) requestAnimationFrame(() => listRef.current?.scrollToIndex({ index: info.index, animated: false, viewPosition: 0.5 }));
           }}
+          // draw a little more ahead, in bigger batches, and drop off-screen rows from memory (Android)
+          initialNumToRender={18}
+          maxToRenderPerBatch={24}
+          updateCellsBatchingPeriod={30}
+          windowSize={15}
+          removeClippedSubviews
           ListHeaderComponent={chat.peerTyping ? <TypingBubble /> : undefined}
-          renderItem={({ item }) =>
-            item.t === 'day' ? (
-              <View style={{ alignItems: 'center', marginVertical: 10 }}>
-                <Clay radius={12} depth={0.4} style={{ paddingHorizontal: 12, paddingVertical: 4 }}><Label>{item.label}</Label></Clay>
-              </View>
-            ) : (
-              <Bubble m={item.m} first={item.first} last={item.last} flash={flash === item.id} quoted={item.m.replyTo ? byId.get(item.m.replyTo) : undefined}
-                onReply={() => startReply(item.m)} onMenu={() => setMenu(item.m)} onOpen={() => setViewer(item.m)} onQuote={() => item.m.replyTo && jumpTo(item.m.replyTo)} />
-            )
-          }
+          extraData={flash}
+          renderItem={renderItem}
         />
       )}
 
@@ -425,7 +440,7 @@ export function Chat({ nickname, ttlSeconds, since, onRename, onSettings, onNote
         onAlbum={(id) => setAlbumFor(id)} />
       <ImageViewer id={viewer?.id ?? null} once={!!viewer?.once} mine={!!viewer?.mine} onClose={() => setViewer(null)} />
       <PartnerSheet open={partner} onClose={() => setPartner(false)} nickname={nickname} status={status || 'typing…'} statusColor={statusColor} since={since}
-        messages={chat.messages} onRename={onRename} onHeart={() => session.thinkingOfYou()} onJump={(id) => setTimeout(() => jumpTo(id), 250)}
+        messages={chat.messages} onRename={onRename} onHeart={() => session.thinkingOfYou()} onJump={(id) => requestAnimationFrame(() => jumpTo(id))}
         onAllStarred={onStarred} onDays={onDays} />
       <Hearts at={chat.hiAt} />
     </KeyboardAvoidingView>
@@ -545,6 +560,34 @@ function TypingDots() {
     </View>
   );
 }
+
+type BubbleActions = { reply: (m: Msg) => void; menu: (m: Msg) => void; open: (m: Msg) => void; quote: (id: string) => void };
+
+const DayChip = React.memo(function DayChip({ label }: { label: string }) {
+  return (
+    <View style={{ alignItems: 'center', marginVertical: 10 }}>
+      <Clay radius={12} depth={0.4} style={{ paddingHorizontal: 12, paddingVertical: 4 }}><Label>{label}</Label></Clay>
+    </View>
+  );
+});
+
+/** Two versions of a message are the same if every field is (the list is reloaded as new objects). */
+function sameMsg(a?: Msg, b?: Msg) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  for (const k in a) if ((a as any)[k] !== (b as any)[k]) return false;
+  return true;
+}
+
+const BubbleRow = React.memo(function BubbleRow({ m, first, last, quoted, flash, actions }: {
+  m: Msg; first: boolean; last: boolean; quoted?: Msg; flash: boolean; actions: BubbleActions;
+}) {
+  const onReply = React.useCallback(() => actions.reply(m), [actions, m]);
+  const onMenu = React.useCallback(() => actions.menu(m), [actions, m]);
+  const onOpen = React.useCallback(() => actions.open(m), [actions, m]);
+  const onQuote = React.useCallback(() => { if (m.replyTo) actions.quote(m.replyTo); }, [actions, m]);
+  return <Bubble m={m} first={first} last={last} quoted={quoted} flash={flash} onReply={onReply} onMenu={onMenu} onOpen={onOpen} onQuote={onQuote} />;
+}, (a, b) => a.first === b.first && a.last === b.last && a.flash === b.flash && a.actions === b.actions && sameMsg(a.m, b.m) && sameMsg(a.quoted, b.quoted));
 
 function Bubble({ m, first, last, quoted, flash, onReply, onMenu, onOpen, onQuote }: {
   m: Msg; first: boolean; last: boolean; quoted?: Msg; flash?: boolean; onReply: () => void; onMenu: () => void; onOpen: () => void; onQuote: () => void;
