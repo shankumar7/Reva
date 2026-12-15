@@ -17,6 +17,10 @@ own themes. Your server, your keys, your data. There are no accounts, no phone n
 > and has been tried on a small number of real phones. Read [Security](#security) and [Honest status](#honest-status)
 > before trusting it with anything that matters.
 
+## Architecture diagram
+
+[![Architecture diagram for shankumar7/Reva](https://gitdiagram.com/shankumar7/reva/diagram.png)](https://gitdiagram.com/shankumar7/reva)
+
 ## Why Reva
 
 - **Two people, one server you own.** The server accepts exactly two device keys. It only passes sealed messages along and
